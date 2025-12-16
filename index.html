@@ -1,1 +1,376 @@
 
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Temporal Anchor - Unbounded</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap');
+
+        :root {
+            --bg-color: #050505;
+            --text-main: #e0e0e0;
+            --accent-red: #ff3333;
+            --accent-orange: #ffaa33;
+            --accent-blue: #33ccff;
+            --accent-purple: #cc33ff;
+            --font-stack: 'Share Tech Mono', monospace;
+        }
+
+        body {
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            font-family: var(--font-stack);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+            user-select: none;
+        }
+
+        /* --- THE TIMER --- */
+        #timer-container {
+            text-align: center;
+            margin-bottom: 3rem;
+            position: relative;
+            min-height: 120px;
+        }
+
+        #main-timer {
+            font-size: 6rem;
+            font-weight: bold;
+            letter-spacing: 5px;
+            text-shadow: 0 0 10px rgba(255, 255, 255, 0.1);
+            transition: color 0.5s;
+        }
+
+        /* Dynamic Colors */
+        .timer-danger { color: var(--accent-red); text-shadow: 0 0 20px var(--accent-red) !important; }
+        .timer-stable { color: var(--text-main); }
+        .timer-safe { color: var(--accent-orange); text-shadow: 0 0 15px var(--accent-orange) !important; }
+        .timer-infinite { color: var(--accent-purple); text-shadow: 0 0 20px var(--accent-purple) !important; }
+
+        /* --- BUTTONS --- */
+        button {
+            background: rgba(255, 255, 255, 0.05);
+            border: 2px solid var(--text-main);
+            color: var(--text-main);
+            font-family: var(--font-stack);
+            font-size: 1.2rem;
+            padding: 1rem 3rem;
+            cursor: pointer;
+            transition: all 0.1s;
+            text-transform: uppercase;
+            min-width: 280px;
+        }
+
+        button:hover {
+            background: var(--text-main);
+            color: var(--bg-color);
+            box-shadow: 0 0 20px var(--text-main);
+        }
+
+        button:active { transform: scale(0.98); }
+
+        button:disabled {
+            border-color: #333;
+            color: #555;
+            background: transparent;
+            cursor: not-allowed;
+            box-shadow: none;
+        }
+
+        /* --- HUD & SHOP --- */
+        .hidden { display: none !important; }
+        .fade-in { animation: fadeIn 1s forwards; }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+        #chronon-display {
+            margin-top: 2rem;
+            color: var(--accent-blue);
+            font-size: 1.5rem;
+            text-shadow: 0 0 10px rgba(51, 204, 255, 0.3);
+            text-align: center;
+        }
+
+        #shop-container {
+            margin-top: 2rem;
+            border-top: 1px solid #333;
+            padding-top: 1rem;
+            width: 90%;
+            max-width: 700px;
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+            gap: 1rem;
+        }
+
+        .upgrade-card {
+            border: 1px solid #444;
+            padding: 15px;
+            background: rgba(0,0,0,0.3);
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+
+        .upgrade-card h3 { margin: 0 0 5px 0; font-size: 1.1rem; color: var(--accent-orange); }
+        .upgrade-card p { font-size: 0.85rem; color: #aaa; margin-bottom: 12px; line-height: 1.3; }
+        
+        .upgrade-btn {
+            padding: 8px 10px;
+            font-size: 0.9rem;
+            width: 100%;
+            background: rgba(51, 204, 255, 0.1);
+            border-color: var(--accent-blue);
+            color: var(--accent-blue);
+        }
+        
+        .upgrade-btn:hover {
+            background: var(--accent-blue);
+            color: #000;
+        }
+
+        /* --- FAIL STATE --- */
+        #fail-screen {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.95);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 99;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="timer-container">
+        <div id="main-timer" class="timer-danger">00:10.00</div>
+    </div>
+
+    <button id="stabilize-btn" onclick="addTime()">STABILIZE (+1.0s)</button>
+
+    <div id="chronon-display" class="hidden">
+        <span id="chronon-count">0</span> CHRONONS
+        <div id="chronon-rate" style="font-size: 0.9rem; color: #666; margin-top:5px;">(Passive Gen: +1.0/sec)</div>
+    </div>
+
+    <div id="shop-container" class="hidden">
+        </div>
+
+    <div id="fail-screen" class="hidden">
+        <div style="color: #666; font-size: 2rem; margin-bottom: 20px;">SIGNAL LOST</div>
+        <button onclick="resetTimer()">RE-INITIALIZE ANCHOR</button>
+    </div>
+
+    <script>
+        // --- GAME STATE ---
+        let game = {
+            timer: 10.00,        
+            chronons: 0,         
+            totalChronons: 0,    
+            active: true,        
+            
+            // Stats
+            clickPower: 1.5,
+            autoAdd: 0.0,        
+            decayRate: 1.0, 
+            chrononMult: 1.0, // Multiplier for currency generation
+            
+            // Unlocks
+            unlockedResources: false,
+            unlockedShop: false
+        };
+
+        // --- UPGRADES ---
+        const upgrades = [
+            {
+                id: 'click1',
+                name: 'Kinetic Spring',
+                desc: 'Increases manual stabilization power by +1.0s.',
+                baseCost: 20,
+                costMult: 1.6,
+                level: 0,
+                effect: () => { game.clickPower += 1.0; }
+            },
+            {
+                id: 'auto1',
+                name: 'Auto-Winder',
+                desc: 'Automated gear adds +0.25s per second.',
+                baseCost: 25,
+                costMult: 1.3,
+                level: 0,
+                effect: () => { game.autoAdd += 0.25; }
+            },
+            {
+                id: 'prism1', // Replaced Buffer Storage
+                name: 'Chronon Prism',
+                desc: 'Increases energy generation by +0.5 per second.',
+                baseCost: 100, 
+                costMult: 2.0,
+                level: 0,
+                effect: () => { game.chrononMult += 0.5; }
+            }
+        ];
+
+        // --- CORE LOOP ---
+        let lastTime = Date.now();
+        
+        function gameLoop() {
+            let now = Date.now();
+            let dt = (now - lastTime) / 1000; 
+            lastTime = now;
+
+            if (game.active) {
+                // 1. Calculate Timer Change
+                let change = game.autoAdd - game.decayRate;
+                game.timer += change * dt;
+
+                // 2. Resource Gen (Only if timer is alive)
+                if (game.timer > 0) {
+                    let generated = 1 * game.chrononMult * dt;
+                    game.chronons += generated;
+                    game.totalChronons += generated;
+                }
+
+                // 3. Fail State
+                if (game.timer <= 0) {
+                    game.timer = 0;
+                    game.active = false;
+                    document.getElementById('fail-screen').classList.remove('hidden');
+                }
+
+                checkUnlocks();
+            }
+
+            updateUI();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // --- ACTIONS ---
+        function addTime() {
+            if (!game.active) return;
+            game.timer += game.clickPower;
+        }
+
+        function resetTimer() {
+            game.timer = 10;
+            game.active = true;
+            document.getElementById('fail-screen').classList.add('hidden');
+            lastTime = Date.now();
+        }
+
+        function buyUpgrade(index) {
+            let upg = upgrades[index];
+            let cost = Math.floor(upg.baseCost * Math.pow(upg.costMult, upg.level));
+
+            if (game.chronons >= cost) {
+                game.chronons -= cost;
+                upg.level++;
+                upg.effect();
+                renderShop(); 
+                updateUI(); 
+            }
+        }
+
+        // --- LOGIC ---
+        function checkUnlocks() {
+            // Unlock Resource View
+            if (!game.unlockedResources && game.totalChronons >= 20) {
+                game.unlockedResources = true;
+                document.getElementById('chronon-display').classList.remove('hidden');
+                document.getElementById('chronon-display').classList.add('fade-in');
+            }
+
+            // Unlock Shop
+            if (!game.unlockedShop && game.totalChronons >= 40) {
+                game.unlockedShop = true;
+                document.getElementById('shop-container').classList.remove('hidden');
+                document.getElementById('shop-container').classList.add('fade-in');
+                renderShop();
+            }
+        }
+
+        // --- UI UPDATES ---
+        function formatTime(seconds) {
+            let h = Math.floor(seconds / 3600);
+            let m = Math.floor((seconds % 3600) / 60);
+            let s = Math.floor(seconds % 60);
+            let ms = Math.floor((seconds % 1) * 100);
+
+            let mStr = m < 10 ? "0" + m : m;
+            let sStr = s < 10 ? "0" + s : s;
+            let msStr = ms < 10 ? "0" + ms : ms;
+
+            if (h > 0) return `${h}:${mStr}:${sStr}`;
+            if (m > 0) return `${mStr}:${sStr}.${msStr}`;
+            return `${sStr}.${msStr}`;
+        }
+
+        function updateUI() {
+            // Timer Text
+            const timerEl = document.getElementById('main-timer');
+            timerEl.innerText = formatTime(game.timer);
+            
+            // Colors logic
+            timerEl.className = ''; 
+            if (game.timer < 10) timerEl.classList.add('timer-danger');
+            else if (game.timer < 60) timerEl.classList.add('timer-stable');
+            else if (game.timer < 300) timerEl.classList.add('timer-safe'); // Orange up to 5 mins
+            else timerEl.classList.add('timer-infinite'); // Purple after 5 mins
+
+            // Button Text Update
+            document.getElementById('stabilize-btn').innerText = `STABILIZE (+${game.clickPower.toFixed(1)}s)`;
+
+            // Resources
+            if (game.unlockedResources) {
+                document.getElementById('chronon-count').innerText = Math.floor(game.chronons);
+                document.getElementById('chronon-rate').innerText = `(Passive Gen: +${game.chrononMult.toFixed(1)}/sec)`;
+            }
+
+            // Shop Buttons
+            if (game.unlockedShop) {
+                upgrades.forEach((upg, index) => {
+                    let cost = Math.floor(upg.baseCost * Math.pow(upg.costMult, upg.level));
+                    let btn = document.getElementById(`btn-upg-${index}`);
+                    if(btn) {
+                        btn.disabled = game.chronons < cost;
+                        btn.innerHTML = `Buy <span style="color:white">${cost}</span> Chronons`;
+                    }
+                });
+            }
+        }
+
+        function renderShop() {
+            const container = document.getElementById('shop-container');
+            container.innerHTML = '';
+
+            upgrades.forEach((upg, index) => {
+                let cost = Math.floor(upg.baseCost * Math.pow(upg.costMult, upg.level));
+                
+                let div = document.createElement('div');
+                div.className = 'upgrade-card';
+                div.innerHTML = `
+                    <div>
+                        <h3>${upg.name} <span style="font-size:0.8em; color:#666">(Lvl ${upg.level})</span></h3>
+                        <p>${upg.desc}</p>
+                    </div>
+                    <button id="btn-upg-${index}" class="upgrade-btn" onclick="buyUpgrade(${index})">
+                        Buy ${cost} Chronons
+                    </button>
+                `;
+                container.appendChild(div);
+            });
+        }
+
+        // --- START ---
+        requestAnimationFrame(gameLoop);
+
+    </script>
+</body>
+</html>
